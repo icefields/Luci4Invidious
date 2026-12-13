@@ -13,6 +13,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -63,7 +64,6 @@ class MainActivity : ComponentActivity() {
                             webView.settings.javaScriptEnabled = true
                             webView.settings.domStorageEnabled = true
                             webView.settings.useWideViewPort = true
-                            webView.settings.loadWithOverviewMode = true
                             webView.settings.mediaPlaybackRequiresUserGesture = false
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 webView.settings.safeBrowsingEnabled = false
@@ -71,10 +71,37 @@ class MainActivity : ComponentActivity() {
 
                             webView.webViewClient = object : WebViewClient() {
 
+                                // Bound the Basic-auth retries. With wrong credentials the
+                                // server answers 401 forever and WebView re-challenges in an
+                                // infinite loop -> constant full-screen flicker. After 3
+                                // rejected attempts for the same realm we cancel, which turns
+                                // the loop into one clean error page + a Toast telling the
+                                // user what is actually wrong.
+                                private var lastAuthKey: String? = null
+                                private var authAttempts = 0
+
                                 override fun onReceivedHttpAuthRequest(
                                     view: WebView?, handler: HttpAuthHandler,
                                     host: String?, realm: String?
                                 ) {
+                                    val key = "$host|$realm"
+                                    if (key == lastAuthKey) {
+                                        authAttempts++
+                                    } else {
+                                        lastAuthKey = key
+                                        authAttempts = 1
+                                    }
+                                    if (authAttempts > 3) {
+                                        handler.cancel()
+                                        view?.context?.let { ctx ->
+                                            Toast.makeText(
+                                                ctx,
+                                                "Invidious rejected the login (401) - check INVIDIOUS_USER/INVIDIOUS_PASS in secrets.properties and rebuild",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                        return
+                                    }
                                     handler.proceed(
                                         BuildConfig.INVIDIOUS_USER,
                                         BuildConfig.INVIDIOUS_PASS
